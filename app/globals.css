@@ -6,7 +6,7 @@
   --color-rift-gold: #c8aa6e;
   --color-rift-gold-light: #f0e6d2;
   --color-rift-teal: #0ac8b9;
-  --font-display: var(--font-cinzel);
+  --font-display: "Cinzel", serif;
 }
 
 body {
