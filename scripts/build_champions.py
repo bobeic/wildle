@@ -1,0 +1,105 @@
+"""Rebuild src/champions.ts. Run from the wildle folder: python3 scripts/build_champions.py
+
+Sources: ../wr-board/public/data/champions.json (roster + lanes), League wiki Module:ChampionDataWR/data
+(Wild Rift range, resource, release date) and the wiki's Universe:<Champion> pages (pronouns, species, region).
+"""
+import json, re, urllib.parse, urllib.request
+
+API = 'https://wiki.leagueoflegends.com/en-us/api.php?'
+WR_LAUNCH = 2020  # global launch Oct 2020; China alpha / closed beta dates clamp to this
+
+SPECIES = {  # wiki species -> broad group (Loldle spellings where they exist)
+    'Human': 'Human', 'Yordle': 'Yordle', 'Darkin': 'Darkin', 'Demon': 'Demon',
+    'Marai': 'Vastayan', 'Lhotlan': 'Vastayan', 'Kiilash': 'Vastayan', 'Shimon': 'Vastayan', 'Vesani': 'Vastayan',
+    'Fae Fawn': 'Vastayan', 'Bryni': 'Vastayan', 'Vastaya': 'Vastayan',
+    'Wraith': 'Undead', 'Revenant': 'Undead',
+    'Voidborn': 'Void-Being', "Xer'Sai": 'Void-Being',
+    'Spirit God': 'Celestial', 'Spirit Gods': 'Celestial', 'Aspect Host': 'Celestial', 'Celestial': 'Celestial',
+    'Celestial Dragon': 'Celestial', 'God-Warrior': 'Celestial', 'Reincarnated Spirit': 'Celestial',
+    'Techmaturgical Golem': 'Golem', 'Petricite Golem': 'Golem', 'Elemental Golem': 'Golem',
+}  # anything else -> Creature
+REGION = {'Blessed Isles': 'Shadow Isles', 'Kathkan': 'Runeterra', 'Spirit Realm': 'Ionia'}
+RESOURCE = {'None': 'Manaless', 'Blood Well': 'Bloodthirst', 'Health': 'Health costs',
+            'Crimson Rush': 'Health costs', 'Soul Unbound': 'Manaless'}
+# Gaps on the wiki, filled by hand.
+MANUAL = {
+    'Nunu & Willump': {'gender': 'Male', 'species': ['Human', 'Creature'], 'region': ['Freljord']},
+    'Aurora': {'gender': 'Female'}, 'Jinx': {'gender': 'Female'},
+    'Yunara': {'range': 'Ranged'},  # wiki says 'Physical'
+}
+
+
+def wiki_pages(titles):
+    out = {}
+    for i in range(0, len(titles), 50):
+        q = dict(action='query', prop='revisions', rvprop='content', rvslots='main', format='json', redirects=1,
+                 titles='|'.join(titles[i:i + 50]))
+        req = urllib.request.Request(API + urllib.parse.urlencode(q), headers={'User-Agent': 'wildle-dev'})
+        d = json.load(urllib.request.urlopen(req))['query']
+        back = {r['to']: r['from'] for r in d.get('redirects', [])}
+        for p in d['pages'].values():
+            out[back.get(p['title'], p['title'])] = p.get('revisions', [{}])[0].get('slots', {}).get('main', {}).get('*', '')
+    return out
+
+
+def field(text, key):
+    m = re.search(r'\|\s*' + key + r'\s*=(.*?)(?=\n\s*\|\s*\w+\s*=|\n\}\})', text, re.S)
+    return m.group(1) if m else ''
+
+
+def values(raw):
+    """Wiki markup list -> clean names, dropping struck-out (former) entries and notes."""
+    for pat in (r'<s>.*?</s>', r'<small>.*?</small>', r'<ref.*?(?:</ref>|/>)', r'<!--.*?-->'):
+        raw = re.sub(pat, '', raw, flags=re.S)
+    raw = re.sub(r'\{\{fi\|([^}|]+)[^}]*\}\}', r'\1', raw)
+    raw = re.sub(r'\[\[(?:[^]|]*\|)?([^]]+)\]\]', r'\1', raw)
+    raw = re.sub(r'\{\{[^}]*\}\}', '', raw)
+    parts = (p.strip(' *,') for p in re.split(r'\n|<br\s*/?>', raw))
+    return list(dict.fromkeys(p for p in parts if p))
+
+
+def dedupe(xs):
+    return list(dict.fromkeys(xs))
+
+
+def main():
+    roster = json.load(open('../wr-board/public/data/champions.json'))
+    roster = [{**c, 'id': 'nunu-and-willump'} if c['id'] == 'nunu-willump' else c for c in roster]
+    roster.append({'id': 'reksai', 'name': "Rek'Sai", 'lanes': ['jungle']})  # missing from wr-board
+
+    lua = wiki_pages(['Module:ChampionDataWR/data'])['Module:ChampionDataWR/data']
+    chunks = re.split(r'\n  \["([^"]+)"\]\s*=\s*\{', lua)[1:]
+    wr = {}
+    for name, body in zip(chunks[::2], chunks[1::2]):
+        get = lambda k: re.search(r'\["' + k + r'"\]\s*=\s*"([^"]*)"', body).group(1)
+        wr[name] = {'date': get('date'), 'resource': get('resource'), 'range': get('rangetype')}
+
+    lore = wiki_pages(['Universe:' + c['name'] for c in roster])
+    rows = []
+    for c in sorted(roster, key=lambda c: c['name']):
+        n, w, page = c['name'], wr[c['name']], lore.get('Universe:' + c['name'], '')
+        pron = field(page, 'pronoun')
+        row = {
+            'id': c['id'], 'name': n, 'lanes': c['lanes'],
+            'gender': 'Male' if 'He/' in pron else 'Female' if 'She/' in pron else 'Other',
+            'species': dedupe(SPECIES.get(s, 'Creature') for s in values(field(page, 'species'))),
+            'region': dedupe(REGION.get(r, r) for r in values(field(page, 'region'))),
+            'resource': RESOURCE.get(w['resource'], w['resource']),
+            'range': w['range'],
+            'year': max(int(w['date'][:4]), WR_LAUNCH),
+        }
+        row.update(MANUAL.get(n, {}))
+        assert row['species'] and row['region'] and row['range'] in ('Melee', 'Ranged'), row
+        rows.append(row)
+
+    with open('src/champions.ts', 'w') as f:
+        f.write('// Generated by scripts/build_champions.py; edit that, not this.\n')
+        f.write('export type Champion = { id: string; name: string; lanes: string[]; gender: string; species: string[];'
+                ' region: string[]; resource: string; range: string; year: number };\n\n')
+        f.write('const CHAMPIONS: Champion[] = [\n' + ''.join(f'  {json.dumps(r)},\n' for r in rows) + '];\n\n')
+        f.write('export default CHAMPIONS;\n')
+    print(len(rows), 'champions')
+
+
+if __name__ == '__main__':
+    main()
