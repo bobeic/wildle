@@ -101,7 +101,7 @@ const WildleGame = () => {
 
       {won && (
         <div className="font-display text-center text-rift-teal text-xl mb-6">
-          <img src={`/champions/${answer.id}.webp`} alt="" className="w-20 h-20 mx-auto mb-2 border-2 border-rift-teal" />
+          <img src={`${process.env.NEXT_PUBLIC_BASE_PATH}/champions/${answer.id}.webp`} alt="" className="w-20 h-20 mx-auto mb-2 border-2 border-rift-teal" />
           It was {answer.name}! Got it in {guesses.length} {guesses.length === 1 ? 'guess' : 'guesses'} 🎉
           <div className="text-base text-rift-gold/80 mt-2">Next champion in <Countdown /></div>
         </div>
@@ -118,7 +118,7 @@ const WildleGame = () => {
             return (
               <React.Fragment key={id}>
                 <div className={`p-1 border font-bold flex flex-col items-center gap-1 ${g.id === answer.id ? colorMap.correct : 'bg-rift-navy border-rift-gold/50'}`}>
-                  <img src={`/champions/${g.id}.webp`} alt="" className="w-12 h-12 border border-rift-gold/60" />
+                  <img src={`${process.env.NEXT_PUBLIC_BASE_PATH}/champions/${g.id}.webp`} alt="" className="w-12 h-12 border border-rift-gold/60" />
                   <span className="text-xs">{g.name}</span>
                 </div>
                 {cells.map((c) => (
